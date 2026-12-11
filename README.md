@@ -32,69 +32,23 @@ Requires Home Assistant 2025.2 or newer.
 2. Restart Home Assistant.
 <!-- ha-marketplace:exclude-end -->
 
-## What it models
+## Getting started
 
-Every press advances the operator through its own cycle:
+1. Settings → Devices & Services → **Add integration** → Shelly Gate.
+2. Pick the **trigger** (the output on the operator's push-button input) and, if you have one, the **wall button** input.
+3. Open the entry's options and enter the measured **opening and closing times**.
+4. If the cover ever shows the opposite of the gate, press its **flip button**.
 
-| Operator is | A press makes it |
-| --- | --- |
-| closed | open |
-| open | close |
-| moving | stop |
-| stopped half way | move the *opposite* way to last time |
+## Documentation
 
-`open`, `close` and `set_position` are translated into however many presses that
-cycle needs — reopening a gate that was stopped on its way up costs three, because
-the operator insists on going down, stopping, and only then back up. The position
-is dead-reckoned from the configured travel times and republished every second
-while moving.
-
-## Setup
-
-Settings → Devices & Services → **Add integration** → Shelly Gate.
-
-| Field | What it is |
-| --- | --- |
-| Trigger | The output on the operator's push-button input. A `switch` or `input_boolean` is pulsed on then off; a `button`, `input_button`, `script` or `scene` is fired once. |
-| Wall button | Optional. The input that reports a press on the physical button. |
-| Type | Device class: garage, gate, door, shutter, awning or curtain. |
-
-Then open the entry's options and enter the measured opening time, closing time,
-pulse length and inter-pulse gap.
-
-For a garden gate on a Shelly with a detached input, for example:
-
-- Trigger: `switch.garage_tuin_control`
-- Wall button: `binary_sensor.garage_tuin_button`
-- Opening/closing time: whatever the gate actually takes (the default is 30 s)
-
-## Why the wall button matters
-
-A template cover typically answers a wall-button press with `cover.toggle`, which
-pulses the relay a second time and undoes the press. Here a wall-button press only
-advances the model — the operator already acted on it, so no pulse is sent.
-
-## When the model is wrong
-
-Each gate also gets a button, `button.<name>_flip_state`. Pressing it turns the
-model upside down **without pulsing the operator**: closed becomes open, 30 %
-becomes 70 %, opening becomes closing. Use it when the gate was moved behind Home
-Assistant's back and the cover shows the opposite of what you see.
-
-## What survives a restart
-
-The position and the direction of the last movement are restored. A restart *during*
-travel is assumed to have completed, since the operator keeps running while Home
-Assistant is down and there is no sensor to ask.
-
-## Known limits
-
-- Position is dead-reckoned. It drifts if the gate is driven by a remote control or
-  by pressing the relay directly, and only resyncs when the gate next reaches an
-  end stop. If it ends up showing the opposite end stop, press the flip button.
-- Reversing direction from a mid-travel stop makes the gate briefly move the wrong
-  way. That is the operator's cycle, not a bug — the presses cannot be skipped.
+| Page | What it covers |
+|---|---|
+| [How it works](docs/how-it-works.md) | The press cycle, dead reckoning, the wall button, restarts |
+| [Configuration](docs/configuration.md) | Every set-up field and timing option, with an example |
+| [Entities](docs/entities.md) | The cover, its attributes and the flip button |
+| [Troubleshooting](docs/troubleshooting.md) | Drift, a reversed model, ignored presses, known limits |
+| [Development](docs/development.md) | Layout and the checks on GitHub |
 
 ## License
 
-This project is licensed under the MIT License. See [LICENSE](LICENSE) for details.
+[MIT](LICENSE).
