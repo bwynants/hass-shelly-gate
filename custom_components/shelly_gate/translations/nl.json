@@ -9,12 +9,16 @@
           "name": "Naam",
           "trigger_entity": "Impulsuitgang",
           "button_entity": "Wandknop",
+          "closed_sensor_entity": "Gesloten-sensor",
+          "closed_sensor_state": "Sensortoestand bij dicht",
           "device_class": "Type"
         },
         "data_description": {
           "name": "Naam van de cover-entiteit, bijvoorbeeld Garage Tuin.",
           "trigger_entity": "De uitgang op de drukknopingang van de motor. Een switch wordt kort aan- en uitgezet; een button of script wordt gewoon uitgevoerd.",
           "button_entity": "Optioneel. De ingang die een druk op de fysieke wandknop meldt, zodat de cover ook presses volgt die hij zelf niet gaf.",
+          "closed_sensor_entity": "Optioneel. Een contact dat meldt dat de poort volledig dicht is, bijvoorbeeld op de ingang van de Shelly. De cover volgt dan ook een poort die met een afstandsbediening bewogen wordt. Zet op een Shelly de ingang op Switch en het relais op detached.",
+          "closed_sensor_state": "Wat de gesloten-sensor aangeeft als de poort dicht is. Niet van toepassing zonder gesloten-sensor.",
           "device_class": "Bepaalt het icoon en de woordkeuze van de cover."
         }
       },
@@ -25,18 +29,23 @@
           "name": "Naam",
           "trigger_entity": "Impulsuitgang",
           "button_entity": "Wandknop",
+          "closed_sensor_entity": "Gesloten-sensor",
+          "closed_sensor_state": "Sensortoestand bij dicht",
           "device_class": "Type"
         },
         "data_description": {
           "name": "Naam van de cover-entiteit.",
           "trigger_entity": "De uitgang op de drukknopingang van de motor.",
           "button_entity": "Optioneel. De ingang die een druk op de fysieke wandknop meldt.",
+          "closed_sensor_entity": "Optioneel. Een contact dat meldt dat de poort volledig dicht is, bijvoorbeeld op de ingang van de Shelly. De cover volgt dan ook een poort die met een afstandsbediening bewogen wordt. Zet op een Shelly de ingang op Switch en het relais op detached.",
+          "closed_sensor_state": "Wat de gesloten-sensor aangeeft als de poort dicht is. Niet van toepassing zonder gesloten-sensor.",
           "device_class": "Bepaalt het icoon en de woordkeuze van de cover."
         }
       }
     },
     "error": {
-      "same_entity": "De wandknop mag niet dezelfde entiteit zijn als de impulsuitgang."
+      "same_entity": "De wandknop mag niet dezelfde entiteit zijn als de impulsuitgang.",
+      "sensor_same_entity": "De gesloten-sensor mag niet dezelfde entiteit zijn als de impulsuitgang of de wandknop."
     },
     "abort": {
       "already_configured": "Die impulsuitgang wordt al door een andere poort gebruikt.",
@@ -72,6 +81,12 @@
         "shutter": "Rolluik",
         "awning": "Zonnescherm",
         "curtain": "Gordijn"
+      }
+    },
+    "closed_sensor_state": {
+      "options": {
+        "on": "Aan bij dicht",
+        "off": "Uit bij dicht"
       }
     }
   }

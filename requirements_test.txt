@@ -1,0 +1,4 @@
+# The plugin pins Home Assistant (2026.10.4). habluetooth has to match the
+# version in that release's package_constraints.txt; update them together.
+pytest-homeassistant-custom-component==0.13.375
+habluetooth==7.1.2

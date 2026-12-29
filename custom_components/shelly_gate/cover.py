@@ -5,6 +5,9 @@ advances it through open -> stop -> close -> stop -> open. So the entity keeps
 that cycle as a model, dead-reckons the position from the configured travel
 times, and turns `open`/`close`/`set_position` into however many presses the
 cycle needs to end up travelling the requested way.
+
+An optional sensor that reports a closed gate overrules the model: it catches
+movements started by a remote control and confirms that the gate really closed.
 """
 
 from __future__ import annotations
@@ -27,15 +30,24 @@ from homeassistant.const import (
     SERVICE_TURN_OFF,
     SERVICE_TURN_ON,
     STATE_CLOSING,
+    STATE_OFF,
+    STATE_ON,
     STATE_OPEN,
     STATE_OPENING,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
 )
-from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.core import (
+    Event,
+    EventStateChangedData,
+    HomeAssistant,
+    State,
+    callback,
+)
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.event import (
+    async_call_later,
     async_track_state_change_event,
     async_track_time_interval,
 )
@@ -43,19 +55,25 @@ from homeassistant.helpers.restore_state import ExtraStoredData, RestoreEntity
 
 from .const import (
     CONF_BUTTON_ENTITY,
+    CONF_CLOSED_SENSOR_ENTITY,
+    CONF_CLOSED_SENSOR_STATE,
     CONF_DEVICE_CLASS,
     CONF_PULSE_GAP_SECONDS,
     CONF_PULSE_SECONDS,
     CONF_TRAVEL_DOWN_SECONDS,
     CONF_TRAVEL_UP_SECONDS,
     CONF_TRIGGER_ENTITY,
+    DEFAULT_CLOSED_SENSOR_STATE,
     DEFAULT_DEVICE_CLASS,
     DEFAULT_PULSE_GAP_SECONDS,
     DEFAULT_PULSE_SECONDS,
     DEFAULT_TRAVEL_SECONDS,
     MAX_PRESSES,
+    NOT_CLOSED_POSITION,
     POSITION_EPSILON,
     PRESSABLE_DOMAINS,
+    SENSOR_DEBOUNCE_SECONDS,
+    SENSOR_TIMEOUT_SECONDS,
     TICK,
     flip_signal,
 )
@@ -120,6 +138,12 @@ class ShellyGateCover(CoverEntity, RestoreEntity):
 
         self._trigger_entity: str = settings[CONF_TRIGGER_ENTITY]
         self._button_entity: str | None = settings.get(CONF_BUTTON_ENTITY) or None
+        self._closed_sensor: str | None = (
+            settings.get(CONF_CLOSED_SENSOR_ENTITY) or None
+        )
+        self._closed_state: str = settings.get(
+            CONF_CLOSED_SENSOR_STATE, DEFAULT_CLOSED_SENSOR_STATE
+        )
         self._pulse = float(settings.get(CONF_PULSE_SECONDS, DEFAULT_PULSE_SECONDS))
         self._gap = float(
             settings.get(CONF_PULSE_GAP_SECONDS, DEFAULT_PULSE_GAP_SECONDS)
@@ -139,6 +163,7 @@ class ShellyGateCover(CoverEntity, RestoreEntity):
         self._travel_started = 0.0
         self._travel_started_at = 0.0
         self._unsub_tick: Any = None
+        self._unsub_leaving: Any = None
 
         # Serialises the multi-press command sequences against each other and
         # against a wall-button press arriving mid-sequence.
@@ -172,10 +197,13 @@ class ShellyGateCover(CoverEntity, RestoreEntity):
     def extra_state_attributes(self) -> dict[str, Any]:
         """Expose what the next press would do, which is otherwise invisible."""
         next_direction = self._press_direction() if not self._direction else IDLE
-        return {
+        attributes = {
             "next_press": {UP: "open", DOWN: "close", IDLE: "stop"}[next_direction],
             "trigger_entity": self._trigger_entity,
         }
+        if self._closed_sensor:
+            attributes[CONF_CLOSED_SENSOR_ENTITY] = self._closed_sensor
+        return attributes
 
     @property
     def extra_restore_state_data(self) -> ShellyGateExtraData:
@@ -190,6 +218,7 @@ class ShellyGateCover(CoverEntity, RestoreEntity):
         """Restore the position and start following the trigger and button."""
         await super().async_added_to_hass()
         await self._async_restore()
+        self._adopt_sensor()
 
         self._async_follow_trigger()
         self.async_on_remove(
@@ -203,6 +232,13 @@ class ShellyGateCover(CoverEntity, RestoreEntity):
                     self.hass, [self._button_entity], self._async_button_changed
                 )
             )
+        if self._closed_sensor:
+            self.async_on_remove(
+                async_track_state_change_event(
+                    self.hass, [self._closed_sensor], self._async_sensor_changed
+                )
+            )
+            self.async_on_remove(self._cancel_leaving)
         self.async_on_remove(
             async_dispatcher_connect(
                 self.hass, flip_signal(self._entry_id), self._async_flip_requested
@@ -247,7 +283,9 @@ class ShellyGateCover(CoverEntity, RestoreEntity):
         duration = self._travel_up if self._direction == UP else self._travel_down
         elapsed = time.monotonic() - self._travel_started_at
         moved = elapsed / duration * 100.0 * self._direction
-        self._position = min(100.0, max(0.0, self._travel_started + moved))
+        # Only the sensor may call the gate closed when it says it is not.
+        lowest = NOT_CLOSED_POSITION if self._sensor_closed() is False else 0.0
+        self._position = min(100.0, max(lowest, self._travel_started + moved))
 
     def _start_travel(self, direction: int, target: float | None) -> None:
         """Note that the cover has begun moving, and from where."""
@@ -318,6 +356,10 @@ class ShellyGateCover(CoverEntity, RestoreEntity):
                 return
 
             self._refresh_position()
+            if self._sensor_disagrees():
+                self.async_write_ha_state()
+                return
+
             destination = self._destination()
             arrived = (
                 self._position >= destination - POSITION_EPSILON
@@ -353,8 +395,10 @@ class ShellyGateCover(CoverEntity, RestoreEntity):
     async def async_stop_cover(self, **kwargs: Any) -> None:
         """Stop the cover, which for this operator is a press while moving."""
         async with self._lock:
+            self._sync_with_sensor()
             self._refresh_position()
             if not self._direction:
+                self.async_write_ha_state()
                 return
             await self._async_press()
             self.async_write_ha_state()
@@ -364,14 +408,28 @@ class ShellyGateCover(CoverEntity, RestoreEntity):
         target = min(100.0, max(0.0, target))
 
         async with self._lock:
+            self._sync_with_sensor()
             self._refresh_position()
-            if not self._direction and abs(target - self._position) <= 1.0:
+            # A gate the sensor calls not closed can still be told to close,
+            # however close to the end stop the model puts it.
+            unconfirmed = target == 0.0 and self._sensor_closed() is False
+            if (
+                not self._direction
+                and abs(target - self._position) <= 1.0
+                and not unconfirmed
+            ):
+                self.async_write_ha_state()
                 return
 
             wanted = UP if target > self._position else DOWN
 
             for _ in range(MAX_PRESSES):
+                self._sync_with_sensor()
                 self._refresh_position()
+                if wanted == DOWN and not self._direction and self._sensor_closed():
+                    # The gate closed in the meantime; a press would reopen it.
+                    self.async_write_ha_state()
+                    return
                 if self._direction == wanted:
                     # Already on its way: just decide where to stop it.
                     self._target = target if 0.0 < target < 100.0 else None
@@ -468,6 +526,159 @@ class ShellyGateCover(CoverEntity, RestoreEntity):
             self.async_write_ha_state()
 
     # ------------------------------------------------------------------
+    # The closed sensor
+    # ------------------------------------------------------------------
+
+    def _reads_closed(self, state: State | None) -> bool | None:
+        """Translate a sensor state; None when it has nothing to say."""
+        if state is None or state.state not in (STATE_ON, STATE_OFF):
+            return None
+        return state.state == self._closed_state
+
+    def _sensor_closed(self) -> bool | None:
+        """Whether the sensor sees a closed gate; None without a usable sensor."""
+        if not self._closed_sensor:
+            return None
+        return self._reads_closed(self.hass.states.get(self._closed_sensor))
+
+    def _settle_closed(self) -> None:
+        """Note that the gate stands at its bottom end stop."""
+        self._settle(snap_to=0.0)
+        self._last_direction = DOWN
+
+    def _adopt_sensor(self) -> None:
+        """Correct a standing model after a time without sensor readings.
+
+        A gate that turns out not to be closed was moved unseen. Where it
+        stands is unknown, but fully open is by far the likeliest.
+        """
+        closed = self._sensor_closed()
+        if closed and self._direction != UP:
+            self._settle_closed()
+        elif (
+            closed is False
+            and not self._direction
+            and self._position <= POSITION_EPSILON
+        ):
+            self._position, self._last_direction = 100.0, UP
+
+    def _sync_with_sensor(self) -> None:
+        """Bring the model in line with the sensor before deciding on a press.
+
+        A model that is opening is left alone while the sensor still reads
+        closed: the gate needs a moment to leave the contact.
+        """
+        closed = self._sensor_closed()
+        if closed and self._direction != UP:
+            self._settle_closed()
+        elif (
+            closed is False
+            and not self._direction
+            and self._position <= POSITION_EPSILON
+        ):
+            self._cancel_leaving()
+            self._start_travel(UP, None)
+
+    def _sensor_disagrees(self) -> bool:
+        """Whether the sensor keeps the current movement from finishing.
+
+        Gives up on the movement once the disagreement has lasted too long.
+        """
+        closed = self._sensor_closed()
+        elapsed = time.monotonic() - self._travel_started_at
+
+        if self._direction == UP and closed:
+            if elapsed >= SENSOR_TIMEOUT_SECONDS:
+                _LOGGER.warning(
+                    "%s was told to open but %s still reports it closed",
+                    self.entity_id,
+                    self._closed_sensor,
+                )
+                self._settle_closed()
+            return True
+
+        if self._direction == DOWN and closed is False and self._destination() == 0.0:
+            due = self._travel_started / 100.0 * self._travel_down
+            if elapsed < due:
+                return False
+            if elapsed >= due + SENSOR_TIMEOUT_SECONDS:
+                _LOGGER.warning(
+                    "%s should be closed by now but %s does not report it",
+                    self.entity_id,
+                    self._closed_sensor,
+                )
+                self._settle()
+            return True
+
+        return False
+
+    @callback
+    def _cancel_leaving(self) -> None:
+        """Forget a release of the sensor that has not been confirmed yet."""
+        if self._unsub_leaving is not None:
+            self._unsub_leaving()
+            self._unsub_leaving = None
+
+    @callback
+    def _async_sensor_changed(self, event: Event[EventStateChangedData]) -> None:
+        """Follow the gate arriving at or leaving its closed position."""
+        closed = self._reads_closed(event.data["new_state"])
+        was_closed = self._reads_closed(event.data["old_state"])
+        if closed == was_closed:
+            return
+
+        bounced = self._unsub_leaving is not None
+        self._cancel_leaving()
+
+        if closed is None:
+            # Back to dead reckoning until the sensor returns.
+            return
+
+        if was_closed is None:
+            self.hass.async_create_task(self._async_apply_sensor_return())
+        elif closed:
+            if bounced and self._direction == UP:
+                # The contact chattered while the gate was setting off.
+                return
+            self.hass.async_create_task(self._async_apply_closed(time.monotonic()))
+        else:
+            self._unsub_leaving = async_call_later(
+                self.hass, SENSOR_DEBOUNCE_SECONDS, self._async_leaving_confirmed
+            )
+
+    async def _async_apply_sensor_return(self) -> None:
+        """Take over what the sensor says after it was unavailable."""
+        async with self._lock:
+            self._adopt_sensor()
+            self.async_write_ha_state()
+
+    async def _async_apply_closed(self, seen_at: float) -> None:
+        """Put the model at closed, wherever it thought the gate was."""
+        async with self._lock:
+            if not self._sensor_closed():
+                return
+            if self._direction == UP and self._travel_started_at > seen_at:
+                # A command that held the lock has since sent it back up.
+                return
+            self._settle_closed()
+            self.async_write_ha_state()
+
+    async def _async_leaving_confirmed(self, _now: Any) -> None:
+        """Start opening the model when something else opened the gate."""
+        self._unsub_leaving = None
+        async with self._lock:
+            if (
+                self._sensor_closed() is not False
+                or self._direction
+                or self._position > POSITION_EPSILON
+            ):
+                # Closed again, or a press we already know about.
+                return
+            self._start_travel(UP, None)
+            self._travel_started_at -= SENSOR_DEBOUNCE_SECONDS
+            self.async_write_ha_state()
+
+    # ------------------------------------------------------------------
     # Correcting a model that has drifted from the real gate
     # ------------------------------------------------------------------
 
@@ -484,10 +695,17 @@ class ShellyGateCover(CoverEntity, RestoreEntity):
         pulsed: closed becomes open, 30 % becomes 70 %, opening becomes
         closing, and the direction a half-way stop remembers is reversed
         with it so the next press is still predicted correctly.
+
+        The closed sensor has the last word: a gate it calls closed is not
+        flipped, and one it calls not closed never ends up closed.
         """
         async with self._lock:
+            closed = self._sensor_closed()
+            if closed:
+                return
             self._refresh_position()
-            self._position = 100.0 - self._position
+            lowest = NOT_CLOSED_POSITION if closed is False else 0.0
+            self._position = max(lowest, 100.0 - self._position)
             if self._direction:
                 self._direction = -self._direction
                 if self._target is not None:

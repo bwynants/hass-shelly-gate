@@ -19,10 +19,12 @@
 | --- | --- |
 | `next_press` | What one press would do now: `open`, `close` or `stop`. |
 | `trigger_entity` | The entity that is pulsed or pressed. |
+| `closed_sensor_entity` | The closed sensor. Only present when one is configured. |
 
 ## Flip button
 
 `button.<name>_flip_state`. Pressing it turns the model upside down **without
 pulsing the operator**: closed becomes open, 30 % becomes 70 %, opening becomes
 closing. Use it when the gate was moved behind Home Assistant's back and the cover
-shows the opposite of what you see. See [troubleshooting](troubleshooting.md).
+shows the opposite of what you see. With a [closed sensor](how-it-works.md#the-closed-sensor)
+it does nothing while the gate is closed, and never turns an open gate into a closed one. See [troubleshooting](troubleshooting.md).
