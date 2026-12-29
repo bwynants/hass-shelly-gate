@@ -204,9 +204,12 @@ class ShellyGateConfigFlow(ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             data = _clean(user_input)
             if not (errors := _entity_errors(data)):
-                return self.async_update_reload_and_abort(
+                # The update listener reloads the entry; asking for a reload here
+                # as well would do it twice.
+                self.hass.config_entries.async_update_entry(
                     entry, title=data[CONF_NAME], data=data
                 )
+                return self.async_abort(reason="reconfigure_successful")
 
         return self.async_show_form(
             step_id="reconfigure",

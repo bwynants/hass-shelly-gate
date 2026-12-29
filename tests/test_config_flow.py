@@ -1,5 +1,7 @@
 """Set-up and reconfigure with the optional closed sensor."""
 
+from unittest.mock import patch
+
 import pytest
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.data_entry_flow import FlowResultType
@@ -54,3 +56,31 @@ async def test_reconfigure_removes_sensor(hass) -> None:
     assert result["reason"] == "reconfigure_successful"
     assert dict(entry.data) == BASE
     await hass.async_block_till_done()
+
+
+@pytest.mark.parametrize(("sensor", "reloads"), [(SENSOR, 1), ({}, 0)])
+async def test_reconfigure_reloads_once(hass, caplog, sensor, reloads) -> None:
+    """The update listener reloads; the flow must not ask for a second one."""
+    hass.states.async_set("switch.gate", "off")
+    entry = MockConfigEntry(domain=DOMAIN, title="Gate", data=BASE)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    flow = await entry.start_reconfigure_flow(hass)
+    with patch.object(
+        hass.config_entries,
+        "async_schedule_reload",
+        wraps=hass.config_entries.async_schedule_reload,
+    ) as reload:
+        result = await hass.config_entries.flow.async_configure(
+            flow["flow_id"], {**BASE, **sensor}
+        )
+        await hass.async_block_till_done()
+
+    assert result["reason"] == "reconfigure_successful"
+    assert reload.call_count == reloads
+    assert "has an update listener" not in caplog.text
+    if sensor:
+        state = hass.states.get("cover.gate")
+        assert state.attributes["closed_sensor_entity"] == "binary_sensor.closed"
