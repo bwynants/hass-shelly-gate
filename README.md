@@ -2,6 +2,8 @@
 
 A cover for a gate or garage door whose operator has **one momentary input and no
 position feedback** — the classic single-button opener wired to a Shelly relay.
+An optional contact that reports a closed gate, for example on the Shelly's own
+input, lets it follow a remote control too.
 
 Replaces the usual template-cover approach (helpers, a 1-second template sensor
 and an automation) with a single entity. Despite the name it is not tied to
@@ -35,7 +37,7 @@ Requires Home Assistant 2025.2 or newer.
 ## Getting started
 
 1. Settings → Devices & Services → **Add integration** → Shelly Gate.
-2. Pick the **trigger** (the output on the operator's push-button input) and, if you have one, the **wall button** input.
+2. Pick the **trigger** (the output on the operator's push-button input) and, if you have them, the **wall button** input and the **closed sensor**.
 3. Open the entry's options and enter the measured **opening and closing times**.
 4. If the cover ever shows the opposite of the gate, press its **flip button**.
 
@@ -43,7 +45,7 @@ Requires Home Assistant 2025.2 or newer.
 
 | Page | What it covers |
 |---|---|
-| [How it works](docs/how-it-works.md) | The press cycle, dead reckoning, the wall button, restarts |
+| [How it works](docs/how-it-works.md) | The press cycle, dead reckoning, the wall button, the closed sensor, restarts |
 | [Configuration](docs/configuration.md) | Every set-up field and timing option, with an example |
 | [Entities](docs/entities.md) | The cover, its attributes and the flip button |
 | [Troubleshooting](docs/troubleshooting.md) | Drift, a reversed model, ignored presses, known limits |

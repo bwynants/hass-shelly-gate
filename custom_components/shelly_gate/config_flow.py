@@ -2,8 +2,9 @@
 
 Setup is a matter of pointing at the entities that make up the gate: the
 momentary output that pokes the operator, and optionally the input that
-reports a press on the wall button. The timings live in the options, because
-they are calibrated by watching the gate rather than known up front.
+reports a press on the wall button and a contact that reports a closed gate.
+The timings live in the options, because they are calibrated by watching the
+gate rather than known up front.
 """
 
 from __future__ import annotations
@@ -34,12 +35,15 @@ from homeassistant.helpers.selector import (
 
 from .const import (
     CONF_BUTTON_ENTITY,
+    CONF_CLOSED_SENSOR_ENTITY,
+    CONF_CLOSED_SENSOR_STATE,
     CONF_DEVICE_CLASS,
     CONF_PULSE_GAP_SECONDS,
     CONF_PULSE_SECONDS,
     CONF_TRAVEL_DOWN_SECONDS,
     CONF_TRAVEL_UP_SECONDS,
     CONF_TRIGGER_ENTITY,
+    DEFAULT_CLOSED_SENSOR_STATE,
     DEFAULT_DEVICE_CLASS,
     DEFAULT_PULSE_GAP_SECONDS,
     DEFAULT_PULSE_SECONDS,
@@ -66,6 +70,18 @@ DATA_SCHEMA = vol.Schema(
         ),
         vol.Optional(CONF_BUTTON_ENTITY): EntitySelector(
             EntitySelectorConfig(domain=["binary_sensor", "input_boolean", "switch"])
+        ),
+        vol.Optional(CONF_CLOSED_SENSOR_ENTITY): EntitySelector(
+            EntitySelectorConfig(domain=["binary_sensor", "input_boolean", "switch"])
+        ),
+        vol.Required(
+            CONF_CLOSED_SENSOR_STATE, default=DEFAULT_CLOSED_SENSOR_STATE
+        ): SelectSelector(
+            SelectSelectorConfig(
+                options=["on", "off"],
+                mode=SelectSelectorMode.DROPDOWN,
+                translation_key="closed_sensor_state",
+            )
         ),
         vol.Required(CONF_DEVICE_CLASS, default=DEFAULT_DEVICE_CLASS): SelectSelector(
             SelectSelectorConfig(
@@ -124,7 +140,22 @@ def _clean(user_input: dict[str, Any]) -> dict[str, Any]:
     }
     if button := user_input.get(CONF_BUTTON_ENTITY):
         data[CONF_BUTTON_ENTITY] = button
+    if sensor := user_input.get(CONF_CLOSED_SENSOR_ENTITY):
+        data[CONF_CLOSED_SENSOR_ENTITY] = sensor
+        data[CONF_CLOSED_SENSOR_STATE] = user_input[CONF_CLOSED_SENSOR_STATE]
     return data
+
+
+def _entity_errors(data: dict[str, Any]) -> dict[str, str]:
+    """Refuse one entity in two roles."""
+    errors: dict[str, str] = {}
+    trigger = data[CONF_TRIGGER_ENTITY]
+    button = data.get(CONF_BUTTON_ENTITY)
+    if button == trigger:
+        errors[CONF_BUTTON_ENTITY] = "same_entity"
+    if (sensor := data.get(CONF_CLOSED_SENSOR_ENTITY)) and sensor in (trigger, button):
+        errors[CONF_CLOSED_SENSOR_ENTITY] = "sensor_same_entity"
+    return errors
 
 
 class ShellyGateConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -140,9 +171,7 @@ class ShellyGateConfigFlow(ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             data = _clean(user_input)
-            if data.get(CONF_BUTTON_ENTITY) == data[CONF_TRIGGER_ENTITY]:
-                errors[CONF_BUTTON_ENTITY] = "same_entity"
-            else:
+            if not (errors := _entity_errors(data)):
                 self._async_abort_entries_match(
                     {CONF_TRIGGER_ENTITY: data[CONF_TRIGGER_ENTITY]}
                 )
@@ -174,9 +203,7 @@ class ShellyGateConfigFlow(ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             data = _clean(user_input)
-            if data.get(CONF_BUTTON_ENTITY) == data[CONF_TRIGGER_ENTITY]:
-                errors[CONF_BUTTON_ENTITY] = "same_entity"
-            else:
+            if not (errors := _entity_errors(data)):
                 return self.async_update_reload_and_abort(
                     entry, title=data[CONF_NAME], data=data
                 )

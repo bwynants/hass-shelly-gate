@@ -9,12 +9,16 @@
           "name": "Name",
           "trigger_entity": "Trigger",
           "button_entity": "Wall button",
+          "closed_sensor_entity": "Closed sensor",
+          "closed_sensor_state": "Sensor state when closed",
           "device_class": "Type"
         },
         "data_description": {
           "name": "Name of the cover entity, for example Garage Tuin.",
           "trigger_entity": "The output wired to the operator's push-button input. A switch is pulsed on and off again; a button or script is simply fired.",
           "button_entity": "Optional. The input that reports a press on the physical wall button, so the cover follows presses it did not make itself.",
+          "closed_sensor_entity": "Optional. A contact that reports a fully closed gate, for example on the Shelly's input. The cover then also follows a gate that is moved by a remote control. On a Shelly, set the input to Switch and the relay to detached.",
+          "closed_sensor_state": "What the closed sensor reads while the gate is closed. Ignored without a closed sensor.",
           "device_class": "Decides the icon and the wording used for the cover."
         }
       },
@@ -25,18 +29,23 @@
           "name": "Name",
           "trigger_entity": "Trigger",
           "button_entity": "Wall button",
+          "closed_sensor_entity": "Closed sensor",
+          "closed_sensor_state": "Sensor state when closed",
           "device_class": "Type"
         },
         "data_description": {
           "name": "Name of the cover entity.",
           "trigger_entity": "The output wired to the operator's push-button input.",
           "button_entity": "Optional. The input that reports a press on the physical wall button.",
+          "closed_sensor_entity": "Optional. A contact that reports a fully closed gate, for example on the Shelly's input. The cover then also follows a gate that is moved by a remote control. On a Shelly, set the input to Switch and the relay to detached.",
+          "closed_sensor_state": "What the closed sensor reads while the gate is closed. Ignored without a closed sensor.",
           "device_class": "Decides the icon and the wording used for the cover."
         }
       }
     },
     "error": {
-      "same_entity": "The wall button cannot be the same entity as the trigger."
+      "same_entity": "The wall button cannot be the same entity as the trigger.",
+      "sensor_same_entity": "The closed sensor cannot be the same entity as the trigger or the wall button."
     },
     "abort": {
       "already_configured": "That trigger is already used by another gate.",
@@ -72,6 +81,12 @@
         "shutter": "Shutter",
         "awning": "Awning",
         "curtain": "Curtain"
+      }
+    },
+    "closed_sensor_state": {
+      "options": {
+        "on": "On when closed",
+        "off": "Off when closed"
       }
     }
   }
